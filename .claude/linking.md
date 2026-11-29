@@ -15,6 +15,13 @@ This is the **link-code** flow, distinct from the **vetsmod /unlock key** flow (
 
 The `LinkCode` row never times out — the user can take a week to get back in-game and it still works. A different Discord user requesting the same `mc_username` overwrites the row (rotates the code), implicitly invalidating the prior one.
 
+## Who is asking
+
+The uuid in the path is the proof of ownership, so two things have to hold:
+
+- **The player is who they say.** PicoLimbo has no online mode and takes the uuid a client sends. Velocity stands in front of it, checks the account with Mojang and passes the uuid on signed (`vets-deploy` `stacks/picolimbo/proxy/`). Until November 2026 nothing did.
+- **The request is PicoLimbo's.** `link_attempt` answers only the host `LINK_PROBE_HOST` names (403 to the rest); every container on the `verify` and `proxy` networks can reach the port. Unset means no check, for local runs. The compose file sets it.
+
 ## Code shape
 
 ```python
@@ -45,7 +52,7 @@ The code itself is the shared secret; `mc_username` is purely a scope hint that 
 
 ## After a successful match
 
-1. **Refuse if MC already linked elsewhere.** If the `MinecraftAccount` is already linked to a different `DiscordAccount`, delete the `LinkCode` row and return failure ("ask them to /unlink first"). The DM goes back to whoever the row belonged to.
+1. **Refuse if MC already linked elsewhere.** If the `MinecraftAccount` is the primary, or an alt (`MinecraftAlt`), of a different `DiscordAccount` (`_linked_elsewhere`, checked on the resolved row after step 3), delete the `LinkCode` row and return failure ("ask them to /unlink first"). The DM goes back to whoever the row belonged to.
 2. **Refuse if Discord already has a primary link.** Same idea, reverse direction.
 3. **Create the `MinecraftAccount` if missing.** Pulls full stats from Wynncraft API (`get_player_full_stats`) so we have `wynn_username`, `guild`, `last_online`, `first_join` populated.
 4. **Refresh `mc.guild` from the live API.** Best-effort. We do this *before* `ensure_linked_baseline` so a user who joined Returners between the activity-loop tick and this link gets MEMBER instead of REGISTERED.

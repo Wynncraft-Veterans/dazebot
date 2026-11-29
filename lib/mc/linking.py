@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 import discord
 
 from lib.role_state import ensure_linked_baseline
-from orm import Blocklist, DiscordAccount, LinkCode, MinecraftAccount
+from orm import Blocklist, DiscordAccount, LinkCode, MinecraftAccount, MinecraftAlt
 
 if TYPE_CHECKING:
     from bot import Bot
@@ -182,19 +182,6 @@ async def try_consume_code(
     except (ValueError, discord.HTTPException):
         discord_user = None
 
-    # If the MC account is already linked to someone else \u2192 refuse.
-    existing_link = await DiscordAccount.filter(minecraft_account__uuid=mc_uuid).first()
-    if existing_link is not None and existing_link.disc_uuid != row.disc_uuid:
-        await row.delete()
-        return LinkCompletion(
-            success=False,
-            reason=(
-                f"`{mc_username}` is already linked to another Discord account. "
-                "Ask them to /unlink first."
-            ),
-            discord_user=discord_user,
-        )
-
     disc, _ = await DiscordAccount.get_or_create(disc_uuid=row.disc_uuid)
     if disc.minecraft_account_id is not None:
         existing_mc = await MinecraftAccount.get(id=disc.minecraft_account_id)
@@ -219,6 +206,18 @@ async def try_consume_code(
         return LinkCompletion(
             success=False,
             reason=f"Failed to fetch Wynncraft stats for `{mc_username}`: {e}",
+            discord_user=discord_user,
+        )
+
+    # If the MC account is already linked to someone else \u2192 refuse.
+    if await _linked_elsewhere(mc, row.disc_uuid):
+        await row.delete()
+        return LinkCompletion(
+            success=False,
+            reason=(
+                f"`{mc_username}` is already linked to another Discord account. "
+                "Ask them to /unlink first."
+            ),
             discord_user=discord_user,
         )
 
@@ -269,6 +268,16 @@ async def try_consume_code(
         reason=f"Linked to `{mc.mc_username}` (`{mc.uuid}`).",
         discord_user=discord_user,
         mc_account=mc,
+    )
+
+
+async def _linked_elsewhere(mc: MinecraftAccount, disc_uuid: str) -> bool:
+    """Whether ``mc`` is the primary or an alt of any Discord account but ``disc_uuid``."""
+    return (
+        await DiscordAccount.filter(minecraft_account=mc).exclude(disc_uuid=disc_uuid).exists()
+        or await MinecraftAlt.filter(minecraft_account=mc)
+        .exclude(discord_account__disc_uuid=disc_uuid)
+        .exists()
     )
 
 

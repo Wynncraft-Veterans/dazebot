@@ -13,7 +13,7 @@ Both flows hit dazebot's HTTP sidecar under `/api/auth/...`. They share that pre
 - **Caller:** PicoLimbo (auth-stack), forwards every in-game chat line on `verify.wynnvets.org`
 - **Purpose:** Look for a 6-char `LinkCode` in the message; if found, couple the MC UUID to the Discord user. See [linking.md](linking.md).
 - **Issued via:** the `/first_install` button ([lib/discord_utils/first_install_view.py](../lib/discord_utils/first_install_view.py)) — DMs the user a code.
-- **Auth on the endpoint:** none. It's only reachable on the `verify` docker network and on `127.0.0.1:${DAZEBOT_PORT}` — *don't re-expose publicly*.
+- **Auth on the endpoint:** the caller must be the host `LINK_PROBE_HOST` names (picolimbo), else 403. The port is reachable from every container on the `verify` and `proxy` networks and on `127.0.0.1:${DAZEBOT_PORT}` — *don't re-expose publicly*.
 
 ### B. Vetsmod `/unlock` key introspection (chat *authentication*)
 - **Endpoint:** `POST /api/auth/introspect`
@@ -48,13 +48,14 @@ See [verify_keys.md §"Tier resolution"](verify_keys.md) for the precedence orde
 | Var | Purpose |
 |---|---|
 | `DAZEBOT_INTROSPECT_SECRET` | Shared secret for `POST /api/auth/introspect`. Must match temporary-server's `.env` of the same name. Generate once with `openssl rand -hex 32`. Missing → fail-closed 503 on every introspection. |
+| `LINK_PROBE_HOST` | The only host the link probe answers (`picolimbo` in production, set in the compose file). Unset answers everyone, for local runs. |
 | `MC_PUBLIC_HOST` | Defaults to `verify.wynnvets.org`. Used in the `/first_install` DM that tells users where to connect for the link-code flow. |
 
 The other env vars (`TOKEN`, `WAPI_TOKENS`, `DAZEBOT_PORT`, `PREFIX`) belong to the bot core, not to auth specifically — see [CLAUDE.md](CLAUDE.md).
 
 ## Things to know (auth-side)
 
-- **Blind trust to picolimbo.** `/api/auth/{uuid}/{msg}` has no auth; it's gated by docker-network isolation. The chat line itself is the authentication — only someone who can send chat to PicoLimbo as a given UUID can submit codes for that UUID.
+- **Trust in picolimbo.** `/api/auth/{uuid}/{msg}` believes picolimbo about who is asking, and picolimbo believes Velocity, which checks the account with Mojang. See [linking.md §"Who is asking"](linking.md).
 - **Introspection is fail-closed.** Missing `DAZEBOT_INTROSPECT_SECRET` → every request returns 503. Intentional — better to lock everyone out than serve auth with a missing secret.
 - **Tortoise SQLite quirks.** Concurrent writes from a sibling container are not safe — that's why temporary-server validates via HTTP introspection rather than sharing the SQLite file.
 - **Two flows, one prefix.** Don't add a third endpoint under `/api/auth/` without a clear name; the prefix is *historical*, not a category. New endpoints belong wherever makes semantic sense.

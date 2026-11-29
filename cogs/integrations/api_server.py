@@ -1,8 +1,8 @@
 """Background uvicorn host for the internal FastAPI app in ``api/main.py``.
 
-Loaded as a cog so it shares the bot's lifecycle. Endpoints are only
-reachable on the docker ``verify`` network, never on the public traefik
-edge.
+Loaded as a cog so it shares the bot's lifecycle. Reachable from the
+docker ``verify`` and ``proxy`` networks, and on the public traefik edge
+only for ``/health``.
 """
 
 import logging
@@ -21,7 +21,7 @@ PORT = int(os.environ["DAZEBOT_PORT"])
 
 # this api should not be used for bridge!
 # this api is internal only
-# this api uses a blind trust philosophy for connecting with the PicoLimbo mini server
+# this api trusts the PicoLimbo mini server about who a player is, and checks that it is asked by it
 class APIServer(commands.Cog):
     def __init__(self, bot: Bot):
         self.bot = bot

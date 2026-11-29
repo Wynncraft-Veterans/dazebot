@@ -12,18 +12,21 @@ Two responsibilities, one app:
    ``/api/auth/introspect`` to validate vetsmod ``/unlock`` keys at WS connect
    time. See :mod:`lib.verify_keys`.
 
-Both endpoints are reachable only on the docker ``verify`` network (no public
-exposure via traefik).
+Neither is exposed publicly (traefik routes only ``/health``), but every
+container on the docker ``verify`` and ``proxy`` networks can reach the port,
+so each has a check of its own: introspection a shared secret, the link probe
+its caller's address (:func:`_is_link_probe_host`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import TYPE_CHECKING
 
 import discord
-from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException, Request
 
 from lib.discord_utils.first_install_view import post_fallback_completion
 from lib.mc import mojang as mc
@@ -56,8 +59,37 @@ if TYPE_CHECKING:
 logger = logging.getLogger("dazebot.api")
 
 
+async def _is_link_probe_host(request: Request) -> bool:
+    """Whether the caller is the host ``LINK_PROBE_HOST`` names (picolimbo).
+
+    The link probe takes the uuid in its path as proof of who is asking, so
+    only the server that checked it may call it. Always true while the
+    variable is unset, as in local development.
+    """
+    host = os.environ.get("LINK_PROBE_HOST")
+    if not host:
+        return True
+    caller = request.client.host if request.client else None
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(host, None)
+    except OSError:
+        logger.exception("link probe from %s refused: cannot resolve %s", caller, host)
+        return False
+    if caller in {info[4][0] for info in found}:
+        return True
+    logger.warning("link probe from %s refused: not %s", caller, host)
+    return False
+
+
 def create_app(bot: Bot) -> FastAPI:
-    app = FastAPI(title="Dazebot API", version="0.2.0")
+    app = FastAPI(
+        title="Dazebot API",
+        version="0.2.0",
+        # No API docs: every container on two networks can reach this port.
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+    )
 
     @app.get("/health")
     async def health():
@@ -70,7 +102,7 @@ def create_app(bot: Bot) -> FastAPI:
         return {"status": "ok", "bot_ready": True}
 
     @app.get("/api/auth/{uuid}/{msg}")
-    async def link_attempt(uuid: str, msg: str):
+    async def link_attempt(uuid: str, msg: str, request: Request):
         """Account-link probe. Picolimbo hits this for *every* line a player
         types in chat, but from our perspective ``msg`` is just an opaque
         string we scan for a 6-character link code -- there is no chat
@@ -86,7 +118,11 @@ def create_app(bot: Bot) -> FastAPI:
         regardless of outcome, so without this a mistyped or expired code
         is indistinguishable from a successful link. Ordinary chat still
         gets no message — only lines that were plausibly a code attempt.
+
+        403 to any caller but picolimbo (:func:`_is_link_probe_host`).
         """
+        if not await _is_link_probe_host(request):
+            raise HTTPException(status_code=403, detail="forbidden")
         try:
             username = await mc.get_mc_username(uuid)
         except Exception:  # noqa: BLE001 - Mojang is third-party

@@ -139,6 +139,40 @@ async def test_rename_refreshes_the_stale_usernames(_isolated_db, monkeypatch):
     assert await resolve_mod.resolve_mc_account_loose(NEW_NAME) is not None
 
 
+async def test_a_current_name_beats_someone_elses_old_one(_isolated_db):
+    """A rename frees the old name, and another player takes it: whoever's
+    current name it is wins, whichever row is older."""
+    await init_db()
+    old_holder = await _seed_old_row()
+    old_holder.mc_username = NEW_NAME
+    await old_holder.save()
+    holder = await MinecraftAccount.create(
+        uuid="1c4f81a9-0000-4000-8000-00000000cafe",
+        wynn_username=OLD_NAME, mc_username=OLD_NAME,
+        last_online=UNKNOWN_LAST_ONLINE, last_manual_check=UNKNOWN_LAST_ONLINE,
+    )
+
+    assert (await resolve_mod.resolve_mc_account_loose(OLD_NAME.lower())).id == holder.id
+    assert (await resolve_mod.resolve_mc_account_loose(NEW_NAME)).id == old_holder.id
+    assert (await resolve_mod.resolve_mc_account_loose(RENAMED_UUID)).id == old_holder.id
+
+
+async def test_a_name_two_rows_claim_is_settled_by_the_api(_isolated_db, monkeypatch):
+    """Nobody refreshed the first holder's row after they renamed: the name
+    alone cannot tell the two apart, so it must not pick one."""
+    await init_db()
+    await _seed_old_row()
+    holder = await MinecraftAccount.create(
+        uuid="1c4f81a9-0000-4000-8000-00000000cafe",
+        wynn_username=OLD_NAME, mc_username=OLD_NAME,
+        last_online=UNKNOWN_LAST_ONLINE, last_manual_check=UNKNOWN_LAST_ONLINE,
+    )
+    _patch_api(monkeypatch, _stats(holder.uuid, OLD_NAME), canonical=OLD_NAME)
+
+    assert await resolve_mod.resolve_mc_account_loose(OLD_NAME) is None
+    assert (await ensure_mc_account(OLD_NAME)).id == holder.id
+
+
 async def test_mojang_failure_falls_back_to_the_wynncraft_name(_isolated_db, monkeypatch):
     """``resolve_canonical_username`` raises when every Mojang provider is
     down and the cache is cold. Take the Wynncraft name anyway -- it is

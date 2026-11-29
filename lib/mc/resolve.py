@@ -53,15 +53,27 @@ _VANITY_DATE_RE = re.compile(
 
 
 async def resolve_mc_account_loose(value: str) -> Optional[MinecraftAccount]:
-    """Look up a MinecraftAccount in the local DB by uuid OR username (case-
-    insensitive on both ``mc_username`` and ``wynn_username``). No fallback
-    to the Wynncraft API -- use :func:`ensure_mc_account` for that.
+    """Look up a MinecraftAccount in the local DB by uuid, else by current
+    username, else by the possibly older ``wynn_username`` (usernames case-
+    insensitive). No fallback to the Wynncraft API -- use
+    :func:`ensure_mc_account` for that.
+
+    A username two rows hold (one of them renamed since) names neither: the
+    answer is ``None``, and :func:`ensure_mc_account` goes on to ask whose it
+    is now.
     """
-    return await MinecraftAccount.filter(
-        Q(uuid=value)
-        | Q(mc_username__iexact=value)
-        | Q(wynn_username__iexact=value)
-    ).first()
+    for match in (
+        Q(uuid=value),
+        Q(mc_username__iexact=value),
+        Q(wynn_username__iexact=value),
+    ):
+        rows = await MinecraftAccount.filter(match).limit(2)
+        if len(rows) == 1:
+            return rows[0]
+        if rows:
+            logger.warning("resolve_mc_account_loose: %r matches several accounts", value)
+            return None
+    return None
 
 
 async def ensure_mc_account(value: str) -> MinecraftAccount:
